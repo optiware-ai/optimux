@@ -469,6 +469,33 @@ fn cut(text: &str, width: usize, more: bool) -> String {
     out
 }
 
+/// What a new chat shows before its first message: the logo with the version and
+/// where to start, or the words alone when the pane is too narrow for the logo.
+fn hello(width: u16) -> Vec<Line<'static>> {
+    use crate::ui::logo;
+    let words = vec![
+        Line::from(vec![
+            Span::styled(
+                "Optimux",
+                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" v{}", env!("OPTIMUX_VERSION")), DIM),
+        ]),
+        Line::from(Span::styled("in your terminal", DIM)),
+        Line::default(),
+        Line::from("Write a message and press Enter."),
+        Line::from(Span::styled("Ctrl+O past chats · Ctrl+P projects", DIM)),
+        Line::from(Span::styled("Ctrl+H keys · Ctrl+b ? panes and tabs", DIM)),
+    ];
+    let mut out = vec![Line::default()];
+    if width >= logo::WIDTH + 2 + 38 {
+        out.extend(logo::beside(words));
+    } else {
+        out.extend(words);
+    }
+    out
+}
+
 fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     let inner = Rect {
         x: area.x + 1,
@@ -482,15 +509,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     let end = lines.len() - app.scroll;
     let start = end.saturating_sub(height);
     if lines.is_empty() {
-        let hello = vec![
-            Line::default(),
-            Line::from(Span::styled("Write a message and press Enter.", DIM)),
-            Line::from(Span::styled(
-                "Ctrl+O opens a past chat, Ctrl+P another project, Ctrl+H lists the keys.",
-                DIM,
-            )),
-        ];
-        f.render_widget(Paragraph::new(hello), inner);
+        f.render_widget(Paragraph::new(hello(inner.width)), inner);
         return;
     }
     // the hints inside the chat are buttons: the thinking line, a waiting plan's keys
@@ -1381,5 +1400,27 @@ mod click_tests {
         assert_eq!(key_of("PgUp/PgDn scroll"), None);
         assert_eq!(key_of("↑↓ choose"), None);
         assert_eq!(key_of("thinking (45 words)"), None);
+    }
+}
+
+#[cfg(test)]
+mod hello_tests {
+    use super::*;
+
+    fn text(lines: &[Line]) -> String {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_new_chat_shows_the_logo_when_it_fits() {
+        let wide = text(&hello(100));
+        assert!(wide.contains(crate::ui::logo::ROWS[0]) && wide.contains("Write a message"));
+        assert!(wide.contains(env!("OPTIMUX_VERSION")));
+        let narrow = text(&hello(40));
+        assert!(!narrow.contains("▀▀▀▀") && narrow.contains("Write a message"));
     }
 }

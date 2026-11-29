@@ -16,7 +16,7 @@ It isn't limited to code: you can ask it anything you would ask a chat AI, and i
 [![LiteLLM](https://img.shields.io/badge/LiteLLM-100%2B_providers-6E56CF)](https://github.com/BerriAI/litellm)
 [![Tests](https://github.com/optiware-ai/optimux/actions/workflows/tests.yml/badge.svg)](https://github.com/optiware-ai/optimux/actions/workflows/tests.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL_v3-blue.svg)](LICENSE)
-[![Status: beta](https://img.shields.io/badge/status-beta_v0.8-orange.svg)](#project-status)
+[![Status: beta](https://img.shields.io/badge/status-beta_v0.9-orange.svg)](#project-status)
 
 [Website](https://optimux.si) · [Features](#features) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Documentation](docs/GUIDE.md) · [Security](#security) · [Contributing](CONTRIBUTING.md)
 
@@ -56,7 +56,7 @@ It sends simple requests to cheap models, hands hard work to stronger models, tr
 ---
 
 > ### Project status
-> **Optimux is in beta. The latest release is v0.9.0 (2026-11-27).** What changed since v0.6.0 is in the [CHANGELOG](CHANGELOG.md).
+> **Optimux is in beta. The latest release is v0.9.1 (2026-11-27).** What changed since v0.6.0 is in the [CHANGELOG](CHANGELOG.md).
 >
 > It is used every day on Linux and has a large automated test suite, but some paths have had little real-world use yet: server installs, macOS, and creating GitHub repositories from the app. The tests use fake models: they check Optimux itself, not how well real models do coding tasks. What has and hasn't been measured with real models is in [docs/evaluations](docs/evaluations/README.md). Expect rough edges, and please [open an issue](https://github.com/optiware-ai/optimux/issues) when something breaks.
 

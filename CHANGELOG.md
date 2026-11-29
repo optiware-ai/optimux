@@ -2,6 +2,17 @@
 
 What each release of Optimux changed. The version rules are in [CONTRIBUTING.md](CONTRIBUTING.md#versions-and-releases); the newest release is at the top.
 
+## v0.9.1 (2026-11-27) — beta
+
+Fixes and a face for the terminal client.
+
+- **A logo in pixels:** a new chat in optimux-tui shows the Optimux logo with the version and where to start; `install-tui.sh` opens with it too.
+- **The installer's last line says how to open the client:** "Now run optimux-tui to open the client" (or, before signing in, the sign-in lines first).
+- **Ctrl+b t names a tab** (Ctrl+b T still does); it used to need a capital T.
+- **A pane's top edge has its line again** after the title; it used to stop at the title.
+
+**Before updating:** nothing to do on the server. To get the fixes in the terminal client, run `install-tui.sh` again.
+
 ## v0.9.0 (2026-11-27) — beta
 
 The terminal client: Optimux in a terminal, as a second package next to the server.

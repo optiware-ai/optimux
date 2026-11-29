@@ -43,6 +43,38 @@ note() { printf '  %s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
 die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+# The Optimux logo in pixels (the same rows as tui/src/ui/logo.rs; a test keeps them so)
+TUI_LOGO=(
+  "              ▄██▄  "
+  "         ▄▀▀▀▀▀██▀  "
+  "▄▄▄▄▄▄▄▄▀           "
+  "▀▀▀▀▀▀▀▀▄▄          "
+  "         ▀██▄▄████▄ "
+  "           ▀▀██████ "
+  "              ▀▀▀▀  "
+)
+
+# Colour and bold only on a terminal, and not with NO_COLOR
+TUI_BLUE="" TUI_BOLD="" TUI_PLAIN=""
+set_colours() {
+  if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    TUI_BLUE=$'\e[38;2;59;130;246m' TUI_BOLD=$'\e[1m' TUI_PLAIN=$'\e[0m'
+  fi
+}
+
+# banner "line beside row 1" "line beside row 2" ...: the logo with words beside it.
+# Without UTF-8 the blocks would print as junk: then only the words.
+banner() {
+  local i words=("$@")
+  if [[ ! "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" =~ [Uu][Tt][Ff]-?8 ]]; then
+    for i in "${words[@]}"; do [[ -z "$i" ]] || say "$i"; done
+    return 0
+  fi
+  for i in "${!TUI_LOGO[@]}"; do
+    printf '%s%s%s  %s\n' "$TUI_BLUE" "${TUI_LOGO[$i]}" "$TUI_PLAIN" "${words[$i]:-}"
+  done
+}
+
 usage() {
   sed -n '/^#  Options:/,/^#  Nothing here/p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^#//' ||
     say "Options: --dir PATH --version TAG --from-source --ref REF --server ADDRESS --yes --uninstall"
@@ -215,7 +247,10 @@ main() {
     shift
   done
   open_tty
+  set_colours
   if [[ "$remove" == 1 ]]; then uninstall "$dir"; return 0; fi
+  banner "" "${TUI_BOLD}Optimux${TUI_PLAIN}" "the terminal client" "" "Installing optimux-tui in $dir"
+  say ""
   command -v curl >/dev/null 2>&1 || die "curl is needed: install it, then run this again."
 
   local work
@@ -259,19 +294,31 @@ main() {
     note "$dir isn't on your PATH. Add it (bash: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.bashrc, then open a new terminal),"
     note "or run it as $dir/optimux-tui."
   fi
-  say ""
-  say "Next: sign in to your Optimux server, then open it."
-  note "optimux-tui login --server 127.0.0.1:8000             (Optimux on this computer)"
-  note "optimux-tui login --server https://optimux.example.com (a server with a domain)"
-  note "optimux-tui                                           (the chat; Ctrl+b ? lists every key)"
+  local cmd="optimux-tui" signed_in=0
+  on_path "$dir" || cmd="$dir/optimux-tui"
   if [[ -n "$server" ]]; then
     if [[ "$TUI_TTY" == 1 ]]; then
       say ""
-      "$dir/optimux-tui" --server "$server" login <&3 || warn "Not signed in: run optimux-tui login --server $server later."
+      if "$dir/optimux-tui" --server "$server" login <&3; then
+        signed_in=1
+      else
+        warn "Not signed in: run $cmd login --server $server later."
+      fi
     else
-      note "No terminal to type the password in: run optimux-tui login --server $server yourself."
+      note "No terminal to type the password in: run $cmd login --server $server yourself."
     fi
   fi
+  say ""
+  if [[ "$signed_in" == 1 ]]; then
+    say "${TUI_BOLD}Now run ${cmd} to open the client.${TUI_PLAIN}"
+  else
+    say "Next, sign in to your Optimux server (once):"
+    note "$cmd login --server 127.0.0.1:8000             (Optimux on this computer)"
+    note "$cmd login --server https://optimux.example.com (a server with a domain)"
+    say ""
+    say "${TUI_BOLD}Then run ${cmd} to open the client.${TUI_PLAIN}"
+  fi
+  note "In it, Ctrl+b ? lists every key."
 }
 
 # Loaded by the tests for its functions: don't run the installer then

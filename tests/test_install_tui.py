@@ -43,7 +43,8 @@ def test_runs_only_on_the_last_line():
     function, and the only top-level call is the last line."""
     lines = [l for l in open(SCRIPT).read().splitlines() if l.strip() and not l.lstrip().startswith("#")]
     assert lines[-1] == 'if [[ "${OPTIMUX_LIB_ONLY:-}" != 1 ]]; then main "$@"; fi'
-    top = [l for l in lines[:-1] if not l.startswith((" ", "\t", "}")) and "()" not in l and not re.match(r"^[A-Z_]+=", l)]
+    # (a ")" alone closes an array assigned on the lines before it)
+    top = [l for l in lines[:-1] if not l.startswith((" ", "\t", "}", ")")) and "()" not in l and not re.match(r"^[A-Z_]+=", l)]
     assert top == [], top
 
 
@@ -98,6 +99,9 @@ def test_installs_a_checked_download(tmp_path):
     r = bash(f"bash {SCRIPT} --version v9.9.9 --dir {dest}", OPTIMUX_TUI_DOWNLOAD=f"file://{rel}", HOME=str(tmp_path))
     assert r.returncode == 0, r.stderr
     assert "Checksum (SHA-256) checked" in r.stdout and "optimux-tui 9.9.9" in r.stdout
+    # the logo first, and the last thing said: how to open it
+    assert "Optimux" in r.stdout.split("Installing optimux-tui")[0]
+    assert f"Then run {dest}/optimux-tui to open the client." in r.stdout
     assert oct((dest / "optimux-tui").stat().st_mode & 0o777) == "0o755"
     # uninstall removes the command, never the sign-in folder
     conf = tmp_path / "conf"
@@ -126,3 +130,16 @@ def test_a_build_that_does_not_run_falls_back_to_the_source(tmp_path):
              OPTIMUX_TUI_DOWNLOAD=f"file://{rel}", HOME=str(tmp_path))
     assert "doesn't run on this computer" in r.stderr
     assert not (dest / "optimux-tui").exists()
+
+
+def test_the_logo_is_the_clients_logo():
+    rust = re.findall(r'^    "(.*)",$', open(os.path.join(ROOT, "tui/src/ui/logo.rs")).read(), re.M)
+    sh = re.findall(r'^  "(.*)"$', open(SCRIPT).read().split("TUI_LOGO=(")[1].split(")")[0], re.M)
+    assert rust and sh == rust
+
+
+def test_the_banner_needs_utf8():
+    r = lib('banner "" "Optimux"', LANG="C.UTF-8", LC_ALL="")
+    assert "▄██▄" in r.stdout and "Optimux" in r.stdout
+    r = lib('banner "" "Optimux"', LANG="C", LC_ALL="C")
+    assert r.stdout.strip() == "Optimux"

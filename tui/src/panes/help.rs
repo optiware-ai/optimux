@@ -120,7 +120,7 @@ pub const ENTRIES: &[Entry] = &[
         "that tab (or a click on it, bottom right)",
         Run::Nothing,
     ),
-    e("Tabs", "Ctrl+b T", "name the tab", Run::Prefix(k('T'))),
+    e("Tabs", "Ctrl+b t", "name the tab", Run::Prefix(k('t'))),
     e(
         "Tabs",
         "yellow tab, !",
@@ -458,6 +458,12 @@ impl Help {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rename_key_is_listed_in_lowercase() {
+        let e = ENTRIES.iter().find(|e| e.what == "name the tab").unwrap();
+        assert_eq!(e.keys, "Ctrl+b t");
+    }
 
     #[test]
     fn finding_keys_by_words() {

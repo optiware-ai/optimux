@@ -333,7 +333,14 @@ struct Drag {
 }
 
 /// The keys Ctrl+b opens (also the bar while it waits for one).
-pub const PREFIX_KEYS: &str = "? all keys · o shell ⇄ chat · v split right · - split down · h j k l move · Tab next pane · z zoom · x close · c new tab · n/p tabs · 1-9 tab · T rename tab · r resize · b chat list · q quit all · Esc";
+/// A pane's title on its top edge: cut to fit, never padded, so the edge's line
+/// runs on after it (fit() pads to the width, which blanked the edge).
+fn frame_title(title: &str, width: u16) -> String {
+    let fitted = crate::ui::table::fit(title, width.saturating_sub(4) as usize);
+    format!(" {} ", fitted.trim_end())
+}
+
+pub const PREFIX_KEYS: &str = "? all keys · o shell ⇄ chat · v split right · - split down · h j k l move · Tab next pane · z zoom · x close · c new tab · n/p tabs · 1-9 tab · t rename tab · r resize · b chat list · q quit all · Esc";
 
 impl Workspace {
     fn new(
@@ -546,7 +553,7 @@ impl Workspace {
     fn new_tab(&mut self) {
         let id = self.id();
         self.panes.insert(id, Pane::Choose);
-        // unnamed: the bar shows its number (Ctrl+b T names it)
+        // unnamed: the bar shows its number (Ctrl+b t names it)
         self.tabs.push(Tab {
             name: String::new(),
             root: Node::Leaf(id),
@@ -788,7 +795,7 @@ impl Workspace {
                     self.say(format!("There is no tab {}.", i + 1));
                 }
             }
-            KeyCode::Char('T') => self.renaming = Some(self.tabs[self.active].name.clone()),
+            KeyCode::Char('t' | 'T') => self.renaming = Some(self.tabs[self.active].name.clone()),
             KeyCode::Char('r') => {
                 if self.tabs[self.active].root.leaves().len() > 1 {
                     self.resizing = true;
@@ -1089,10 +1096,7 @@ impl Workspace {
                     .border_type(BorderType::Rounded)
                     .border_style(style)
                     .title(Span::styled(
-                        format!(
-                            " {} ",
-                            crate::ui::table::fit(&title, r.width.saturating_sub(4) as usize)
-                        ),
+                        frame_title(&title, r.width),
                         if focused {
                             style.add_modifier(Modifier::BOLD)
                         } else {
@@ -1657,6 +1661,13 @@ mod tests {
         let n = tree().without(2).unwrap();
         assert_eq!(n.leaves(), vec![1, 3]);
         assert!(Node::Leaf(1).without(1).is_none());
+    }
+
+    #[test]
+    fn a_title_leaves_the_top_edge_its_line() {
+        assert_eq!(frame_title("New pane", 60), " New pane ");
+        let long = frame_title(&"x".repeat(100), 30);
+        assert!(long.ends_with("… ") && long.chars().count() <= 28);
     }
 
     #[test]

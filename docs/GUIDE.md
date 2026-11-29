@@ -1088,7 +1088,7 @@ The chat works as in the web page: Enter sends, Esc stops a request, Ctrl+N star
 
 ### Panes and tabs
 
-**Ctrl+b**, then a key: `v` splits right, `-` splits down, `h j k l` (or the arrows) move between panes, `z` zooms one, `x` closes one, `c` opens a new tab, `n`/`p` and `1`–`9` change tab, `T` names a tab, `r` resizes (or drag a border with the mouse), `q` quits everything. **Ctrl+b ?** opens the keys window: every shortcut, grouped, with a search; a click on one does it.
+**Ctrl+b**, then a key: `v` splits right, `-` splits down, `h j k l` (or the arrows) move between panes, `z` zooms one, `x` closes one, `c` opens a new tab, `n`/`p` and `1`–`9` change tab, `t` (or `T`) names a tab, `r` resizes (or drag a border with the mouse), `q` quits everything. **Ctrl+b ?** opens the keys window: every shortcut, grouped, with a search; a click on one does it.
 
 A new pane asks what it shows: a chat, the Dashboard, or a **shell** (your shell, in the active project's folder when that folder is on this computer). **Ctrl+b o** flips a pane between its shell and a chat; the other keeps running behind it. Tabs are at the bottom right; one turns yellow with **!** when a question waits in it. The layout comes back at the next start (shells start again, fresh, in their folder).
 
