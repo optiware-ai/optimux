@@ -18,6 +18,7 @@
 #    --local | --server      where to install
 #    --domain NAME           server: HTTPS for this domain (Caddy)
 #    --no-domain             server: no public web access; use an SSH tunnel
+#    --name NAME             server: another copy for someone else (optimux-NAME)
 #    --yes                   accept the defaults, skip optional questions
 #    --dir PATH              local: where the program goes (~/.local/share/optimux)
 #    --workspace PATH        the folder that holds your projects
@@ -152,8 +153,10 @@ line()    { printf '      %s\n' "$1"; }
 subhead() { if [[ -n "${CM_JUST_HEADED:-}" ]]; then CM_JUST_HEADED=""; else printf '\n'; fi; printf '    %s%s%s\n' "$CB" "$1" "$C0"; }
 row()     { CM_JUST_HEADED=""; printf '      %-*s %s\n' "${ROW_W:-15}" "$1" "$2"; }
 cmdline() { printf '\n        %s%s%s\n\n' "$CA$CB" "$1" "$C0"; }
-# How to call the optimux command here: sudo on a server unless already root
-ox()      { if [[ "${M[MODE]:-}" == server && $EUID -ne 0 ]]; then printf 'sudo optimux'; else printf 'optimux'; fi; }
+# A server's command as a normal user runs it: sudo optimux, sudo optimux-anna (a copy)
+srv_cmd() { printf 'sudo %s' "$(nm)"; }
+# How to call this install's command here: sudo on a server unless already root
+ox()      { if [[ "${M[MODE]:-}" == server && $EUID -ne 0 ]]; then printf 'sudo %s' "$(nm)"; else nm; fi; }
 
 # A box with a title and lines (lines may contain colours)
 card() {
@@ -407,13 +410,44 @@ port_free() { ! (exec 9<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 # ============================================================================
 
 CM_ETC="${OPTIMUX_ETC:-/etc/optimux}"
+CM_NAME="${CM_NAME:-}"
+
+# Install names: optimux, or optimux-<word> for another copy on the same server (one
+# per person: its own system user, service, data, keys and password). Every name holds
+# "optimux", so safe_rm still recognises its folders; at most 32 characters (useradd).
+valid_name() { [[ "$1" =~ ^optimux(-[a-z0-9]+)*$ && ${#1} -le 32 && "$1" != optimux-tui ]]; }
+# "anna" and "optimux-anna" are the same copy
+norm_name() { local n="${1,,}"; [[ -z "$n" || "$n" == optimux || "$n" == optimux-* ]] || n="optimux-$n"; echo "$n"; }
+
+# A server install's folder in /etc: /etc/optimux, /etc/optimux-anna, ...
+etc_dir() {
+  local n="${1:-optimux}"
+  if [[ "$n" == optimux ]]; then echo "$CM_ETC"; else echo "$(dirname "$CM_ETC")/$n"; fi
+}
 manifest_path() {   # manifest_path server|local [name]
   local name="${2:-optimux}"
-  if [[ "${1:-}" == server ]]; then echo "$CM_ETC/install.env"
+  if [[ "${1:-}" == server ]]; then echo "$(etc_dir "$name")/install.env"
   else echo "${XDG_CONFIG_HOME:-$HOME/.config}/$name/install.env"; fi
 }
 # The name this install's service, user and server folders use
-nm() { echo "${M[NAME]:-optimux}"; }
+nm() {
+  local n=""
+  if [[ "$(declare -p M 2>/dev/null || true)" == "declare -A"* ]]; then n="${M[NAME]:-}"; fi
+  echo "${n:-optimux}"
+}
+# Is this a named copy (not the first, plain `optimux`)?
+named_copy() { [[ -n "$CM_NAME" && "$CM_NAME" != optimux ]]; }
+
+# Every server copy on this machine, one name per line
+server_names() {
+  local d n
+  for d in "$CM_ETC" "$(dirname "$CM_ETC")"/optimux-*; do
+    [[ -r "$d/install.env" ]] || continue
+    if [[ "$d" == "$CM_ETC" ]]; then n=optimux; else n="$(basename "$d")"; fi
+    if valid_name "$n"; then echo "$n"; fi
+  done
+  return 0
+}
 
 manifest_write() {
   local f="$1" tmp
@@ -434,9 +468,9 @@ manifest_write() {
   rm -f "$tmp"
 }
 
-# Parse KEY=value lines without running them.
+# Parse KEY=value lines without running them. $2: the name the install must have.
 manifest_read() {
-  local f="$1" line k
+  local f="$1" name_wanted="${2:-optimux}" line k
   declare -gA M=()
   [[ -r "$f" ]] || return 1
   while IFS= read -r line; do
@@ -449,7 +483,8 @@ manifest_read() {
   # A damaged manifest is treated as no install (with a note), never trusted
   if [[ "${M[MODE]:-}" != local && "${M[MODE]:-}" != server ]] || [[ "${M[APP_DIR]:-}" != /* || "${M[DATA_DIR]:-}" != /* ]] \
      || [[ "${M[SERVICE]:-}" != systemd && "${M[SERVICE]:-}" != systemd-user && "${M[SERVICE]:-}" != process ]] \
-     || [[ "${M[NAME]}" != optimux ]]; then
+     || [[ "${M[NAME]}" != "$name_wanted" ]] || ! valid_name "${M[NAME]}" \
+     || [[ "$name_wanted" != optimux && "${M[MODE]}" != server ]]; then
     warn "Ignoring $f: it is incomplete or damaged."
     declare -gA M=()
     return 1
@@ -458,6 +493,7 @@ manifest_read() {
 }
 
 find_install() {
+  if named_copy; then manifest_read "$(manifest_path server "$CM_NAME")" "$CM_NAME"; return; fi
   if manifest_read "$(manifest_path server)"; then return 0; fi
   manifest_read "$(manifest_path local)"
 }
@@ -712,7 +748,8 @@ install_cli() {
   {
     echo '#!/usr/bin/env bash'
     echo '# The optimux command (installed by install.sh)'
-    printf 'exec bash %q "$@"\n' "${M[APP_DIR]}/scripts/optimux"
+    if [[ "$(nm)" == optimux ]]; then printf 'exec bash %q "$@"\n' "${M[APP_DIR]}/scripts/optimux"
+    else printf 'OPTIMUX_NAME=%q exec bash %q "$@"\n' "$(nm)" "${M[APP_DIR]}/scripts/optimux"; fi
   } >"$wrapper"
   if [[ "${M[MODE]}" == server ]]; then $CM_SUDO install -D -m 755 "$wrapper" "$target"
   else mkdir -p "$(dirname "$target")"; install -m 755 "$wrapper" "$target"; fi
@@ -935,10 +972,10 @@ still_starting() {
   local state=""
   [[ -n "${1:-}" ]] && state="$($CM_SUDO systemctl show -p ActiveState -p SubState --value "$1" 2>/dev/null | tr '\n' ' ' || true)"
   if [[ "$state" == *failed* || "$state" == *auto-restart* ]]; then
-    warn "Optimux didn't start. The log says why: sudo optimux logs"
+    warn "Optimux didn't start. The log says why: $(srv_cmd) logs"
   else
     info "Optimux is still starting (it may take a minute on a slow server)."
-    note "Check in a minute: sudo optimux status. If it doesn't run, the log says why: sudo optimux logs"
+    note "Check in a minute: $(srv_cmd) status. If it doesn't run, the log says why: $(srv_cmd) logs"
   fi
 }
 
@@ -964,7 +1001,7 @@ tunnel_plan() {
     if systemd-detect-virt -cq 2>/dev/null; then
       CM_TUNNEL_NOTE="No SSH server runs here, so an SSH tunnel can't reach Optimux. This is a container: on its host, forward the port (Incus: incus config device add $(hostname 2>/dev/null || echo '<container>') web proxy listen=tcp:127.0.0.1:${M[PORT]} connect=tcp:127.0.0.1:${M[PORT]}) and open http://localhost:${M[PORT]} there. From another computer, add an SSH tunnel to the host."
     else
-      CM_TUNNEL_NOTE="No SSH server runs here, so an SSH tunnel can't reach Optimux yet. Install one ($(ssh_install_hint)), then run: sudo optimux open"
+      CM_TUNNEL_NOTE="No SSH server runs here, so an SSH tunnel can't reach Optimux yet. Install one ($(ssh_install_hint)), then run: $(srv_cmd) open"
     fi
     return 0
   fi
@@ -1039,7 +1076,7 @@ ssh_ports() {
 
 install_server() {
   CM_STEPS=7
-  local N=optimux
+  local N="${CM_NAME:-optimux}"
   declare -gA M=([MODE]=server [NAME]="$N" [REPO]="$CM_REPO" [REF]="$CM_REF" [RUN_USER]="$N")
   M[APP_DIR]="/opt/$N"
   M[DATA_DIR]="/var/lib/$N/.$N"
@@ -1055,6 +1092,13 @@ install_server() {
     sudo_ready || die "Server mode needs sudo (or run it as root)."
   fi
   check_system
+  if [[ "$N" != optimux ]]; then
+    info "Another copy of Optimux: ${CB}$N${C0} (its own user, service, data, keys and password)"
+    # Its command goes in /usr/local/bin under its own name: never over something else's
+    if [[ -e "/usr/local/bin/$N" ]] && ! grep -qF '# The optimux command (installed by install.sh)' "/usr/local/bin/$N" 2>/dev/null; then
+      die "/usr/local/bin/$N exists and isn't Optimux's; choose another name."
+    fi
+  fi
 
   step "Web address"
   note "With a domain name pointing at this server, Optimux gets HTTPS automatically (Caddy, Let's Encrypt)."
@@ -1153,10 +1197,10 @@ EOF
 
   M[INSTALLED]="$(date +%F)"
   manifest_write "$(manifest_path server "$N")"
-  install_cli /usr/local/bin/optimux
-  ok "The ${CB}optimux${C0} command is installed"
-  if ! sudo -n sh -c 'command -v optimux' >/dev/null 2>&1 && [[ -n "$CM_SUDO" ]]; then
-    note "sudo doesn't search /usr/local/bin here: run it as sudo /usr/local/bin/optimux"
+  install_cli "/usr/local/bin/$N"
+  ok "The ${CB}$N${C0} command is installed"
+  if ! sudo -n sh -c "command -v $N" >/dev/null 2>&1 && [[ -n "$CM_SUDO" ]]; then
+    note "sudo doesn't search /usr/local/bin here: run it as sudo /usr/local/bin/$N"
   fi
 
   step "Starting"
@@ -1209,17 +1253,34 @@ configure_caddy() {
   run "Configuring Caddy for $domain" bash -c "$CM_SUDO usermod -aG $n caddy && $CM_SUDO install -d -o caddy -g caddy /var/log/caddy && $CM_SUDO systemctl enable caddy && $CM_SUDO systemctl restart caddy"
 }
 
+# Takes back this install's site. The Caddyfile the installer replaced comes back only
+# when no other copy of Optimux on this server still has its site imported there.
 caddy_remove() {
-  local CADDY_SITE CADDY_BAK
+  local CADDY_SITE CADDY_BAK cf=/etc/caddy/Caddyfile first prev="" others tmp
   CADDY_SITE="$(caddy_site)"; CADDY_BAK="$(caddy_bak)"
   [[ -f "$CADDY_SITE" ]] || return 0
   $CM_SUDO rm -f "$CADDY_SITE"
-  if [[ -f "$CADDY_BAK" ]] && grep -q "^# Written by the Optimux installer" /etc/caddy/Caddyfile 2>/dev/null; then
-    $CM_SUDO mv "$CADDY_BAK" /etc/caddy/Caddyfile
-  else
-    $CM_SUDO sed -i -E -e "\#^import $CADDY_SITE\$#d" -e '/^# Added by the Optimux installer$/d' /etc/caddy/Caddyfile 2>/dev/null || true
-    $CM_SUDO rm -f "$CADDY_BAK"
+  first="$(head -n 1 "$cf" 2>/dev/null || true)"
+  if [[ "$first" == "# Written by the Optimux installer"* ]]; then
+    # The file the installer replaced, as its first line names it (else this copy's backup)
+    prev="${first#*previous file: }"; prev="${prev%)}"
+    [[ "$prev" == /* && -f "$prev" ]] || prev="$CADDY_BAK"
   fi
+  others="$(grep -E '^import .*/optimux[a-z0-9-]*\.caddyfile$' "$cf" 2>/dev/null | grep -vxF "import $CADDY_SITE" || true)"
+  if [[ -n "$prev" && -f "$prev" && -z "$others" ]]; then
+    $CM_SUDO mv "$prev" "$cf"
+  else
+    # Only this copy's line, and the note the installer put right above it
+    tmp="$(mktemp)"
+    awk -v imp="import $CADDY_SITE" '
+      held != "" { if ($0 == imp) { held = ""; next } print held; held = "" }
+      $0 == "# Added by the Optimux installer" { held = $0; next }
+      $0 == imp { next }
+      { print }
+      END { if (held != "") print held }' "$cf" >"$tmp" 2>/dev/null && $CM_SUDO tee "$cf" <"$tmp" >/dev/null || true
+    rm -f "$tmp"
+  fi
+  if [[ "$CADDY_BAK" != "$prev" || -z "$others" ]]; then $CM_SUDO rm -f "$CADDY_BAK"; fi
   $CM_SUDO systemctl reload caddy >/dev/null 2>&1 || $CM_SUDO systemctl restart caddy >/dev/null 2>&1 || true
 }
 
@@ -1340,24 +1401,24 @@ finish_server() {
             "           $CM_TUNNEL_CMD"
             "           then open ${CA}${CM_TUNNEL_URL}${C0} in your browser."
             "           ${CY}Port $(tunnel_local_port) busy on your computer?${C0} ssh then stops with \"Address already in use\"."
-            "           Pick another: sudo optimux open --local-port 9000 (details: sudo optimux port)")
+            "           Pick another: $(srv_cmd) open --local-port 9000 (details: $(srv_cmd) port)")
     else
       open=("${CB}Open${C0}       Optimux listens on 127.0.0.1:${M[PORT]} here. See the note below.")
     fi
   fi
   if [[ -n "${CM_PW_SET:-}" ]]; then signin="Sign in with the password you just chose."
   elif password_is_set; then signin="Sign in with your password."
-  else signin="First visit: paste the access token (sudo optimux token), then choose a password."; fi
+  else signin="First visit: paste the access token ($(srv_cmd) token), then choose a password."; fi
   card "Optimux is installed on this server" \
     "${open[@]}" \
     "           $signin" \
     "" \
     "${CB}Protected${C0}  server mode ${S_DOT} sandbox required ${S_DOT} every command needs approval" \
-    "           commands have no network ${S_DOT} runs as the optimux user" \
+    "           commands have no network ${S_DOT} runs as the $(nm) user" \
     "           ${M[DOMAIN]:+HTTPS by Caddy ${S_DOT} }no open port for Optimux itself" \
     "" \
-    "${CB}Commands${C0}   sudo optimux status | open | port | logs | restart | update" \
-    "           sudo optimux password | token | uninstall" \
+    "${CB}Commands${C0}   $(srv_cmd) status | open | port | logs | restart | update" \
+    "           $(srv_cmd) password | token | uninstall" \
     "" \
     "${CB}Next${C0}       Turn on two-step codes in Dashboard → System." \
     "           Check the Security checklist there."
@@ -1450,6 +1511,7 @@ cli_status() {
   here="$(answer_place)"
   if answers 1; then ok "Answers on $here"; else warn "Doesn't answer on $here. The log says why: $(ox) logs"; fi
   printf '\n'
+  if [[ "$(nm)" != optimux ]]; then row "Copy" "$(nm)   ${CM}(all copies: $(ox) list)${C0}"; fi
   row "Version" "$(app_version "${M[APP_DIR]}")"
   row "Program" "${M[APP_DIR]}"
   row "Data" "${M[DATA_DIR]}"
@@ -1609,7 +1671,7 @@ port_apply() {
   [[ "${M[SERVICE]}" == process ]] && svc stop >/dev/null 2>&1       # it's found by its port: stop it first
   M[URL]="http://127.0.0.1:${M[PORT]}"
   port_rewrite_service
-  manifest_write "$(manifest_path "${M[MODE]}")"
+  manifest_write "$(manifest_path "${M[MODE]}" "$(nm)")"
   [[ -n "${1:-}" ]] && return 0                                       # --no-restart
   svc restart >/dev/null 2>&1 || svc start >/dev/null 2>&1 || true
   optimux_answers "${M[PORT]}" 30
@@ -1634,7 +1696,7 @@ cli_port() {
     [[ -n "$tunnel" ]] || die "The local port is only for an SSH tunnel; this install doesn't use one."
     if [[ "$local_port" == same ]]; then M[LOCAL_PORT]=""
     else valid_port "$local_port" || die "--local needs a port from 1024 to 65535, or: same"; M[LOCAL_PORT]="$((10#$local_port))"; fi
-    manifest_write "$(manifest_path "${M[MODE]}")"
+    manifest_write "$(manifest_path "${M[MODE]}" "$(nm)")"
     printf '\n'; ok "Your computer's end of the tunnel is now port $(tunnel_local_port)"
     if [[ -z "$newport" ]]; then
       tunnel_plan
@@ -1768,13 +1830,19 @@ cli_uninstall() {
   if [[ "${M[MODE]}" == server ]]; then
     local n; n="$(nm)"
     $CM_SUDO systemctl disable "$n.service" >/dev/null 2>&1 || true
-    $CM_SUDO rm -f "/etc/systemd/system/$n.service" /usr/local/bin/optimux
+    $CM_SUDO rm -f "/etc/systemd/system/$n.service" "/usr/local/bin/$n"
     $CM_SUDO systemctl daemon-reload || true
     safe_rm "${M[APP_DIR]}" || true
     caddy_remove
+    # Other copies on this server: their sandbox needs the AppArmor rule too
+    local others
+    others="$(server_names | grep -vxF "$n" | tr '\n' ' ' || true)"
     if [[ "${M[APPARMOR]:-}" == 1 ]] && [[ -f /etc/apparmor.d/bwrap ]]; then
-      $CM_SUDO apparmor_parser -R /etc/apparmor.d/bwrap >/dev/null 2>&1 || true
-      $CM_SUDO rm -f /etc/apparmor.d/bwrap
+      if [[ -n "$others" ]]; then note "The AppArmor rule for bubblewrap stays: ${others% } still use it."
+      else
+        $CM_SUDO apparmor_parser -R /etc/apparmor.d/bwrap >/dev/null 2>&1 || true
+        $CM_SUDO rm -f /etc/apparmor.d/bwrap
+      fi
     fi
     ok "Program, service and web configuration removed"
     [[ -n "${M[DOMAIN]:-}" ]] && note "Firewall rules for 80/443 were left in place (other sites may use them): sudo ufw delete allow 80/tcp"
@@ -1832,6 +1900,9 @@ Asks everything it needs. Options, for scripts:
   --local | --server      where to install (this computer, or a VPS)
   --domain NAME           server: HTTPS for this domain (Caddy)
   --no-domain             server: no public web access; use an SSH tunnel
+  --name NAME             server: another, separate copy for someone else on this
+                          server (its own user, service, data, keys and password),
+                          managed with its own command: sudo optimux-NAME
   --yes                   accept the defaults, skip optional questions
   --dir PATH              local: where the program goes (~/.local/share/optimux)
   --workspace PATH        local: the folder that holds your projects
@@ -1849,9 +1920,11 @@ valid_domain() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*
 
 parse_args() {
   CM_MODE="" CM_DOMAIN="" CM_NODOMAIN="" CM_YES="" CM_NO_START="" CM_ACTION="" CM_DIR="" CM_WORKSPACE="" CM_PORT=""
+  CM_NAME="${OPTIMUX_NAME:-}"
   while (($#)); do
     case "$1" in
       --local) CM_MODE=local ;;
+      --name) CM_NAME="${2:?--name needs a name}"; shift ;;
       --server) CM_MODE=server ;;
       --domain) CM_DOMAIN="${2:?--domain needs a name}"; shift ;;
       --no-domain) CM_NODOMAIN=1 ;;
@@ -1880,8 +1953,30 @@ parse_args() {
     [[ "$CM_DIR" == /* ]] || CM_DIR="$PWD/$CM_DIR"
     [[ "$CM_DIR" =~ [[:space:]] ]] && { echo "--dir must not contain spaces." >&2; exit 2; }
   fi
+  if [[ -n "$CM_NAME" ]]; then
+    CM_NAME="$(norm_name "$CM_NAME")"
+    valid_name "$CM_NAME" || { echo "--name: letters and digits, for example --name anna (it becomes optimux-anna)." >&2; exit 2; }
+    if named_copy; then
+      [[ "$CM_MODE" == local ]] && { echo "--name is for a server: each copy gets its own system user." >&2; exit 2; }
+      CM_MODE=server
+    fi
+  fi
   [[ -n "$CM_YES" && -z "$CM_MODE" && -z "$CM_ACTION" ]] && CM_MODE=local
   return 0
+}
+
+# The name of a new copy, asked when one is already installed here
+ask_copy_name() {
+  local n
+  note "Each copy has its own system user, sign-in, keys, budget, chats and projects: right for people who work independently."
+  note "For people who work with you, on your projects and models, team mode fits better: Guide, \"Several people on one server\"."
+  while true; do
+    ask "A short name for the new copy (for example anna)" ""
+    n="$(norm_name "$REPLY")"
+    if [[ "$n" == optimux ]] || ! valid_name "$n"; then warn "Letters and digits, and dashes between them."; continue; fi
+    if [[ -r "$(manifest_path server "$n")" ]]; then warn "$n is already installed here."; continue; fi
+    CM_NAME="$n"; return 0
+  done
 }
 
 on_exit() { cursor_show; [[ -n "$CM_TTY" ]] && stty sane <&3 2>/dev/null; return 0; }
@@ -1922,14 +2017,19 @@ main() {
     info "Optimux is already installed here ${CM}(${current}, ${M[APP_DIR]})${C0}"
     local action="$CM_ACTION"
     if [[ -z "$action" ]]; then
-      choose "What do you want to do?" "Update to the latest version" "Reinstall and go through the setup again" "Uninstall" "Nothing, exit"
-      local actions=(update reinstall uninstall exit)
+      local labels=("Update to the latest version" "Reinstall and go through the setup again" "Uninstall") actions=(update reinstall uninstall)
+      if [[ "$current" == server && -z "$CM_NAME" ]]; then
+        labels+=("Install another copy, for someone else on this server"); actions+=(another)
+      fi
+      labels+=("Nothing, exit"); actions+=(exit)
+      choose "What do you want to do?" "${labels[@]}"
       action="${actions[CHOICE]}"
     fi
     case "$action" in
       update) cli_update; return 0 ;;
       uninstall) cli_uninstall; return 0 ;;
       exit) return 0 ;;
+      another) ask_copy_name; CM_MODE=server ;;
       reinstall)
         CM_MODE="$current"
         CM_OLD_PORT="${M[PORT]:-}"
@@ -1938,6 +2038,7 @@ main() {
         detect_system ;;
     esac
   elif [[ -n "$CM_ACTION" ]]; then
+    if named_copy; then die "No copy called $CM_NAME is installed here, so there's nothing to ${CM_ACTION}."; fi
     die "Optimux isn't installed here, so there's nothing to ${CM_ACTION}."
   fi
 

@@ -27,6 +27,10 @@ help() {
   row "disable-team" "back to a single user (members are signed out)"
   row "github" "install the GitHub CLI and add a GitHub token"
   row "uninstall [--yes]" "remove Optimux (asks before deleting data; --yes keeps the data)"
+  subhead "Several copies on one server"
+  row "list [--names]" "every copy of Optimux on this server (--names: one per line)"
+  row "--name NAME <command>" "act on another copy, e.g. optimux --name anna status"
+  row "" "(each copy also has its own command: optimux-anna status)"
   printf '\n'
   para "Everything else is in the web interface: Dashboard → Guide."
   printf '\n'
@@ -49,13 +53,50 @@ cli_tui() {
   OPTIMUX_URL="${OPTIMUX_URL:-http://127.0.0.1:${M[PORT]}}" exec "$bin" "$@"
 }
 
+# Every server copy of Optimux here, with its address and whether it runs
+cli_list() {
+  local n names state ROW_W=24
+  names="$(server_names)"
+  if [[ "${1:-}" == --names ]]; then [[ -z "$names" ]] || echo "$names"; return 0; fi   # for scripts
+  if [[ -z "$names" ]]; then info "No server copy of Optimux is installed here."; return 0; fi
+  heading "Optimux on this server"
+  while IFS= read -r n; do
+    manifest_read "$(manifest_path server "$n")" "$n" || continue
+    state="stopped"
+    if systemctl is-active --quiet "$n.service" 2>/dev/null; then state="running"; fi
+    row "$n" "${M[URL]:-?}   $state   ${CM}(sudo $n status)${C0}"
+  done <<<"$names"
+  printf '\n'
+  para "Add one: run install.sh again and choose \"Install another copy\", or: install.sh --server --name anna"
+  printf '\n'
+}
+
 main_cli() {
   export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
   tui_init
   trap on_exit EXIT
   detect_system
   CM_YES=""
-  find_install || die "Optimux isn't installed here (no install.env found). Install it with install.sh."
+  CM_NAME="${OPTIMUX_NAME:-}"
+  if [[ "${1:-}" == --name || "${1:-}" == -n ]]; then
+    [[ -n "${2:-}" ]] || die "--name needs the name of a copy (see: optimux list)."
+    CM_NAME="$2"; shift 2
+  fi
+  if [[ -n "$CM_NAME" ]]; then
+    CM_NAME="$(norm_name "$CM_NAME")"
+    valid_name "$CM_NAME" || die "Not a name of a copy: $CM_NAME (see: optimux list)."
+  fi
+  if [[ "${1:-}" == list ]]; then cli_list "${2:-}"; return 0; fi
+  if ! find_install; then
+    if named_copy; then die "No copy called $CM_NAME is installed here. The copies: $(server_names | tr '\n' ' ')"; fi
+    if [[ -n "$(server_names)" ]]; then die "No plain optimux install here, but other copies are: $(server_names | tr '\n' ' ')(use: optimux --name NAME, or their own command)"; fi
+    die "Optimux isn't installed here (no install.env found). Install it with install.sh."
+  fi
+  # A copy runs its own program (it may be another version than this one)
+  if named_copy && [[ -z "${OPTIMUX_DELEGATED:-}" && -r "${M[APP_DIR]}/scripts/optimux" ]] \
+     && [[ "$(realpath -m "$HERE/..")" != "$(realpath -m "${M[APP_DIR]}")" ]]; then
+    OPTIMUX_NAME="$CM_NAME" OPTIMUX_DELEGATED=1 exec bash "${M[APP_DIR]}/scripts/optimux" "$@"
+  fi
   # Server installs are managed with sudo; a local install never needs it
   if [[ "${M[MODE]}" == server && $EUID -ne 0 ]]; then CM_SUDO="sudo"; else CM_SUDO=""; fi
   case "${1:-help}" in

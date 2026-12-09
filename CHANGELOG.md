@@ -2,6 +2,17 @@
 
 What each release of Optimux changed. The version rules are in [CONTRIBUTING.md](CONTRIBUTING.md#versions-and-releases); the newest release is at the top.
 
+## v0.10.0 (2026-12-09) — beta
+
+Several people on one server: a separate copy of Optimux for each person.
+
+- **Another copy for someone else:** `install.sh --server --name anna` installs `optimux-anna` next to your own, with its own system user, service, data, Workspace, keys, password and web address (its own HTTPS site, or the next free port for an SSH tunnel). Running the installer again on a server also offers **Install another copy**. The server hardening keeps the copies apart.
+- **Managing the copies:** each copy has its own command (`sudo optimux-anna status`, `update`, `uninstall`…). `optimux list` shows every copy and whether it runs; `optimux list --names` prints only the names, for scripts; `optimux --name anna <command>` works too.
+- **Removing one copy leaves the others working:** their web addresses in Caddy and the AppArmor rule the sandbox needs stay.
+- The Guide's new **Several people on one server** compares separate copies (people who work independently) with team mode (people who work with you, through the team add-on).
+
+**Before updating:** nothing to do. An existing install stays as it is; `sudo optimux update` gets the new commands.
+
 ## v0.9.1 (2026-11-27) — beta
 
 Fixes and a face for the terminal client.

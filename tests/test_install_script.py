@@ -788,3 +788,207 @@ def test_moving_back_to_a_port_this_optimux_holds_is_allowed(tmp_path):
     out = clean(tunnel_lib(tmp_path, FAKE_SVC + 'M[PORT]=8200; service_port() { echo 8000; }; '
                            'port_free() { return 1; }; optimux_answers() { return 0; }; cli_port 8000'))
     assert "already used" not in out and "UNIT 8000" in out
+
+
+# ---------- Several copies on one server: --name (v0.9.2)
+
+@pytest.mark.parametrize("given,name,ok", [
+    ("anna", "optimux-anna", True), ("Anna", "optimux-anna", True), ("optimux-anna", "optimux-anna", True),
+    ("optimux", "optimux", True), ("team-2", "optimux-team-2", True),
+    ("a b", "optimux-a b", False), ("anna!", "optimux-anna!", False), ("-x", "optimux--x", False),
+    ("tui", "optimux-tui", False), ("x" * 30, "optimux-" + "x" * 30, False),
+])
+def test_copy_names(given, name, ok):
+    r = lib(f'n="$(norm_name "{given}")"; echo "$n"; valid_name "$n" && echo VALID || echo INVALID')
+    out = r.stdout.splitlines()
+    assert out[0] == name and out[1] == ("VALID" if ok else "INVALID"), r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("args,ok,mode,name", [
+    ("--name anna", True, "server", "optimux-anna"),
+    ("--name anna --domain anna.example.com", True, "server", "optimux-anna"),
+    ("--name optimux", True, "", "optimux"),
+    ("--name anna --local", False, "", ""),
+    ("--name 'a b'", False, "", ""),
+    ("--name tui", False, "", ""),
+])
+def test_name_option(args, ok, mode, name):
+    r = bash(f'OPTIMUX_LIB_ONLY=1 source "{INSTALL}"; parse_args {args} && echo "OK $CM_MODE|$CM_NAME"')
+    assert (r.returncode == 0) == ok, r.stdout + r.stderr
+    if ok:
+        assert f"OK {mode}|{name}" in r.stdout
+
+
+def write_server_manifest(etc, name, **extra):
+    d = etc / name
+    d.mkdir(parents=True, exist_ok=True)
+    fields = dict(MODE="server", NAME=name, APP_DIR=f"/opt/{name}", DATA_DIR=f"/var/lib/{name}/.{name}",
+                  PORT="8000", URL="http://127.0.0.1:8000", SERVICE="systemd", RUN_USER=name)
+    fields.update(extra)
+    (d / "install.env").write_text("".join(f"{k}={v}\n" for k, v in fields.items()))
+
+
+def test_each_copy_has_its_own_manifest_and_is_found_by_name(tmp_path):
+    etc = tmp_path / "etc"
+    write_server_manifest(etc, "optimux")
+    write_server_manifest(etc, "optimux-anna", PORT="8001")
+    env = dict(OPTIMUX_ETC=str(etc / "optimux"), HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / "cfg"))
+    r = lib('manifest_path server optimux-anna; server_names; find_install; echo "DEFAULT=${M[NAME]}|${M[PORT]}";'
+            'CM_NAME=optimux-anna; find_install; echo "NAMED=${M[NAME]}|${M[PORT]}";'
+            'CM_NAME=optimux-bob; find_install && echo FOUND || echo "BOB NONE"', **env)
+    out = r.stdout.splitlines()
+    assert out[0] == str(etc / "optimux-anna" / "install.env")
+    assert out[1:3] == ["optimux", "optimux-anna"]
+    assert "DEFAULT=optimux|8000" in out and "NAMED=optimux-anna|8001" in out and "BOB NONE" in out, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("fields", [dict(NAME="optimux"), dict(NAME="optimux-bob"), dict(MODE="local")])
+def test_a_copys_manifest_must_name_that_copy_and_be_a_server(tmp_path, fields):
+    etc = tmp_path / "etc"
+    write_server_manifest(etc, "optimux-anna", **fields)
+    r = lib('CM_NAME=optimux-anna; find_install && echo TRUSTED || echo IGNORED', OPTIMUX_ETC=str(etc / "optimux"))
+    assert "IGNORED" in r.stdout
+
+
+def test_server_unit_of_a_copy_uses_only_its_own_names():
+    r = lib(f'declare -gA M=([APP_DIR]="{ROOT}"); server_unit optimux-anna')
+    unit = r.stdout
+    for want in ("User=optimux-anna", "Group=optimux-anna", "WorkingDirectory=/opt/optimux-anna",
+                 "EnvironmentFile=/etc/optimux-anna/optimux-anna.env", "RuntimeDirectory=optimux-anna",
+                 "--uds /run/optimux-anna/optimux-anna.sock", "ReadWritePaths=/var/lib/optimux-anna"):
+        assert want in unit, want
+    code = [l for l in unit.splitlines() if l and not l.startswith("#")]
+    assert not any(re.search(r"optimux(?![-a-z])", l.replace("optimux_backend", "")) for l in code), code
+
+
+def test_a_copys_command_knows_its_name(tmp_path):
+    for name, has_env in (("optimux", False), ("optimux-anna", True)):
+        target = tmp_path / name
+        lib(f'CM_SUDO=""; declare -gA M=([MODE]=server [NAME]={name} [APP_DIR]=/opt/{name}); install_cli "{target}"')
+        text = target.read_text()
+        assert f"/opt/{name}/scripts/optimux" in text and ("OPTIMUX_NAME=optimux-anna" in text) == has_env
+
+
+def test_messages_name_the_copys_command():
+    r = lib('CM_SUDO=""; systemctl() { printf "failed\\nfailed\\n"; }; declare -gA M=([MODE]=server [NAME]=optimux-anna); '
+            'still_starting optimux-anna.service')
+    assert "sudo optimux-anna logs" in r.stdout
+
+
+def caddy_env(tmp_path):
+    etc = tmp_path / "caddy"
+    etc.mkdir()
+    script = open(INSTALL).read().replace("/etc/caddy", str(etc))
+    s = tmp_path / "i.sh"
+    s.write_text(script)
+    return etc, s
+
+
+def caddy_remove_as(s, name):
+    return bash(f'OPTIMUX_LIB_ONLY=1 source "{s}"; tui_init; CM_SUDO=""; systemctl() {{ :; }}; '
+                f'declare -gA M=([NAME]={name}); caddy_remove && echo DONE')
+
+
+def test_removing_one_copy_keeps_the_others_web_address(tmp_path):
+    """The first copy replaced the example Caddyfile, the second added its line."""
+    etc, s = caddy_env(tmp_path)
+    example = ":80 {\n  file_server\n}\n"
+    (etc / "Caddyfile.before-optimux").write_text(example)
+    first = f"# Written by the Optimux installer (the previous file: {etc}/Caddyfile.before-optimux)\nimport {etc}/optimux.caddyfile\n"
+    (etc / "Caddyfile.before-optimux-anna").write_text(first)
+    (etc / "Caddyfile").write_text(first + f"\n# Added by the Optimux installer\nimport {etc}/optimux-anna.caddyfile\n")
+    for n in ("optimux", "optimux-anna"):
+        (etc / f"{n}.caddyfile").write_text(f"{n}.example.com {{\n}}\n")
+
+    r = caddy_remove_as(s, "optimux")
+    assert "DONE" in r.stdout, r.stderr
+    left = (etc / "Caddyfile").read_text()
+    assert f"import {etc}/optimux-anna.caddyfile" in left and f"import {etc}/optimux.caddyfile\n" not in left
+    assert (etc / "Caddyfile.before-optimux").exists() and (etc / "optimux-anna.caddyfile").exists()
+
+    r = caddy_remove_as(s, "optimux-anna")
+    assert "DONE" in r.stdout, r.stderr
+    assert (etc / "Caddyfile").read_text() == example
+    assert not list(etc.glob("Caddyfile.before-*")) and not list(etc.glob("*.caddyfile"))
+
+
+def test_removing_a_copy_from_the_users_own_caddyfile_takes_only_its_lines(tmp_path):
+    etc, s = caddy_env(tmp_path)
+    other = "shop.example.com {\n  reverse_proxy :3000\n}\n"
+    (etc / "Caddyfile").write_text(f"{other}\n# Added by the Optimux installer\nimport {etc}/optimux.caddyfile\n"
+                                   f"\n# Added by the Optimux installer\nimport {etc}/optimux-anna.caddyfile\n")
+    (etc / "optimux-anna.caddyfile").write_text("x\n")
+    (etc / "Caddyfile.before-optimux-anna").write_text(other)
+    r = caddy_remove_as(s, "optimux-anna")
+    assert "DONE" in r.stdout, r.stderr
+    assert (etc / "Caddyfile").read_text() == f"{other}\n# Added by the Optimux installer\nimport {etc}/optimux.caddyfile\n\n"
+    assert not (etc / "Caddyfile.before-optimux-anna").exists()
+
+
+@pytest.mark.parametrize("others,removed", [(False, True), (True, False)])
+def test_uninstall_keeps_the_apparmor_rule_while_other_copies_need_it(tmp_path, others, removed):
+    etc = tmp_path / "etc"
+    write_server_manifest(etc, "optimux", APPARMOR="1")
+    if others:
+        write_server_manifest(etc, "optimux-anna")
+    aa = tmp_path / "apparmor.d"
+    aa.mkdir()
+    (aa / "bwrap").write_text("rule\n")
+    app = tmp_path / "optimux"
+    app.mkdir()
+    script = open(INSTALL).read().replace("/etc/apparmor.d", str(aa))
+    s = tmp_path / "i.sh"
+    s.write_text(script)
+    r = bash(f'''OPTIMUX_LIB_ONLY=1 source "{s}"; tui_init; set -Eeuo pipefail; CM_SUDO="echo"; CM_LOG=/dev/null; CM_YES=""
+              systemctl() {{ :; }}; apparmor_parser() {{ :; }}; caddy_remove() {{ :; }}; safe_rm() {{ :; }}
+              confirm() {{ [[ "$1" == "Remove Optimux?" ]]; }}
+              declare -gA M=([MODE]=server [NAME]=optimux [APP_DIR]={app} [DATA_DIR]=/x [SERVICE]=systemd [APPARMOR]=1)
+              cli_uninstall''', OPTIMUX_ETC=str(etc / "optimux"))
+    assert "Optimux is uninstalled" in r.stdout, r.stdout + r.stderr
+    said_rm = f"rm -f {aa}/bwrap" in r.stdout          # CM_SUDO=echo: root commands are printed, not run
+    assert said_rm == removed, r.stdout
+    assert ("optimux-anna still use it" in r.stdout) == others
+
+
+def cli(tmp_path, args, **extra):
+    env = dict(HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / "cfg"), OPTIMUX_ETC=str(tmp_path / "etc" / "optimux"))
+    env.update(extra)
+    return bash(f"bash {CLI} {args}", **env)
+
+
+def test_cli_lists_the_copies(tmp_path):
+    write_server_manifest(tmp_path / "etc", "optimux", URL="https://me.example.com")
+    write_server_manifest(tmp_path / "etc", "optimux-anna", URL="https://anna.example.com")
+    out = clean(cli(tmp_path, "list"))
+    assert "optimux " in out and "https://me.example.com" in out
+    assert "optimux-anna" in out and "https://anna.example.com" in out and "sudo optimux-anna status" in out
+    assert "--name" in clean(cli(tmp_path, "help"))
+    assert cli(tmp_path, "list --names").stdout.split() == ["optimux", "optimux-anna"]
+
+
+def test_cli_names_the_copies_when_the_one_asked_for_is_missing(tmp_path):
+    write_server_manifest(tmp_path / "etc", "optimux-anna")
+    r = cli(tmp_path, "--name bob status")
+    assert r.returncode == 1 and "No copy called optimux-bob" in clean(r) and "optimux-anna" in clean(r)
+    r = cli(tmp_path, "status")
+    assert r.returncode == 1 and "other copies are: optimux-anna" in clean(r)
+
+
+def test_cli_runs_a_copys_own_program(tmp_path):
+    app = tmp_path / "opt" / "optimux-anna"
+    (app / "scripts").mkdir(parents=True)
+    (app / "scripts" / "optimux").write_text('echo "DELEGATED $OPTIMUX_NAME $*"\n')
+    write_server_manifest(tmp_path / "etc", "optimux-anna", APP_DIR=str(app))
+    r = cli(tmp_path, "--name anna status")
+    assert "DELEGATED optimux-anna status" in r.stdout, r.stdout + r.stderr
+    r = cli(tmp_path, "status", OPTIMUX_NAME="optimux-anna")          # the copy's own command
+    assert "DELEGATED optimux-anna status" in r.stdout, r.stdout + r.stderr
+
+
+def test_asking_for_a_new_copys_name(tmp_path):
+    write_server_manifest(tmp_path / "etc", "optimux-anna")
+    r = lib('replies=("optimux" "anna" "Bob"); i=0; ask() { REPLY="${replies[$i]}"; i=$((i + 1)); }; '
+            'ask_copy_name; echo "NAME=$CM_NAME"', OPTIMUX_ETC=str(tmp_path / "etc" / "optimux"))
+    out = clean(r)
+    assert "optimux-anna is already installed" in out and "NAME=optimux-bob" in out, out
+    assert "team mode" in out

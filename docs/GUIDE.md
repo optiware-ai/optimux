@@ -52,7 +52,7 @@ On your own computer, the program goes to `~/.local/share/optimux`, your data to
 
 > **Prefer to read it first?** `curl -fsSL https://raw.githubusercontent.com/optiware-ai/optimux/main/install.sh -o install.sh`, read it, then `bash install.sh`. It's plain bash, and nothing runs until the file's last line, so a broken download can't run half of it.
 
-**Options for scripts:** `--local` or `--server`, `--domain NAME` or `--no-domain`, `--yes` (accept every default), `--workspace PATH`, `--port N`, `--no-start`, `--update`, `--uninstall`. `bash install.sh --help` lists them.
+**Options for scripts:** `--local` or `--server`, `--domain NAME` or `--no-domain`, `--name NAME` (another copy on the same server, see *Several people on one server*), `--yes` (accept every default), `--workspace PATH`, `--port N`, `--no-start`, `--update`, `--uninstall`. `bash install.sh --help` lists them.
 
 **Two packages.** `install.sh` installs **the server**: Optimux itself and its web interface. The **terminal client**, `optimux-tui`, is a separate package with its own one-line installer, for the computer you work from (the same one, or another): see *The terminal client*. You can use either, or both at once.
 
@@ -78,6 +78,8 @@ The installer adds an `optimux` command (on a server, run it with `sudo`):
 | `optimux disable-team` | Back to a single user; members are signed out and their data stays |
 | `optimux github` | Install the GitHub CLI and add (or replace) the GitHub token |
 | `optimux uninstall` | Remove Optimux; asks separately before deleting your data. `--yes` removes it without asking and keeps the data |
+| `optimux list` | Every copy of Optimux on this server, with its address and whether it runs; `--names` prints only the names, for scripts (see *Several people on one server*) |
+| `optimux --name NAME <command>` | Any command above, for another copy: `optimux --name anna status`. Each copy also has its own command, `optimux-anna status` |
 
 Running the installer again offers the same: update, set up again, or uninstall.
 
@@ -1385,6 +1387,39 @@ A tab that was open during an update shows **Optimux was updated** at the top wh
 **Backups:** copy `/var/lib/optimux/.optimux` (it holds your keys: keep the copy encrypted) and your Workspace off the server.
 
 **Local models** (Ollama) are usually too slow on a small VPS; use hosted models, or a cheap hosted model as the Conductor.
+
+## Several people on one server
+
+Two ways, for two situations:
+
+| | **Separate copies** (`--name`) | **Team mode** (the team add-on) |
+|---|---|---|
+| For | People who work **independently** and just share a VPS | People who work **with you**, on your projects |
+| Sign-in, keys, models | Each has their own; nobody sees the others' | Your models and keys; members sign in with their own password |
+| Budget | Each pays for and watches their own | You give each member a monthly amount |
+| Dashboard | Each has the whole Dashboard of their copy | Members get a chat page; the Dashboard stays yours |
+| Projects | Each has their own Workspace | You choose who works on which project |
+| Cost | Free, part of this repository | A separate commercial add-on (see *Running Optimux for other people*) |
+
+### Separate copies on one server
+
+Each copy is a complete Optimux of its own: its own system user (`optimux-anna`, no login, no sudo), its own service, program folder (`/opt/optimux-anna`), data and Workspace (`/var/lib/optimux-anna`), keys, password and web address. The same server hardening as the first install keeps the copies apart: each service can write only in its own folder, and the sandbox gives each command only its own project.
+
+**Adding one.** Run the installer again on the server and choose **Install another copy, for someone else on this server**, then give it a short name; or, for scripts:
+
+```bash
+bash install.sh --server --name anna --domain anna.example.com
+```
+
+`anna` becomes `optimux-anna` (letters and digits; dashes between them). With a domain, point it at this server first, as for the first install: each copy gets its own HTTPS site in Caddy. Without one, the copy listens on the next free port on 127.0.0.1 and is reached through an SSH tunnel, as usual; `sudo optimux-anna open` prints the command. Choose the password when the installer asks, or give the person the access token (`sudo optimux-anna token`) so they choose it themselves at the first visit.
+
+**Managing it.** Each copy has its own command with its name: `sudo optimux-anna status`, `update`, `logs`, `password`, `uninstall` and the rest. `optimux list` shows every copy, and `optimux --name anna <command>` works too. Updating one copy doesn't update the others; to update them all: `for n in $(optimux list --names); do sudo "$n" update; done`.
+
+**Good to know:**
+- **Memory and CPU.** Each copy is a full Optimux, with the limits of its service (3 GB of memory and two CPUs by default). On a small VPS, lower them per copy: `sudo systemctl edit optimux-anna`, then `[Service]` and `MemoryMax=1G`.
+- **Uninstalling one copy** leaves the others as they are: their web addresses in Caddy and the AppArmor rule the sandbox needs stay.
+- **The person doesn't need an account on the server** to use their copy: the web page is enough. Only someone who manages the copy (update, password) needs `sudo`.
+- **Install one copy per person, not per project:** projects are folders inside a copy's Workspace.
 
 ## Running Optimux for other people
 
